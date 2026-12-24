@@ -12,7 +12,29 @@ The argument consists of three elements, one for each of the secure monitor, boo
 - Samsung Galaxy Grand Prime+ (MT6737T)
 
 ## Building
-SCons and Clang are needed to build. Run `scons` to build.
+SCons and Clang are needed to build. Run `scons` to build with the default
+grandpplte addresses (`aarch32_base=0x40004000`, `aarch64_base=0x40008000`).
+
+The two base addresses can be overridden on the command line or through the
+environment (`BOOTSHIM_AARCH32_BASE`, `BOOTSHIM_AARCH64_BASE`):
+
+```
+scons aarch32_base=0x40008000 aarch64_base=0x40100000
+BOOTSHIM_AARCH32_BASE=0x40008000 BOOTSHIM_AARCH64_BASE=0x40100000 scons
+```
+
+The resulting `bootshim` is zero-padded to
+`aarch64_base - aarch32_base` bytes, so an appended payload lands at
+`aarch64_base`. For nicklaus (stock LK loads the kernel slot at
+`0x40008000`), build with `aarch32_base=0x40008000` and
+`aarch64_base=0x40100000`; the resulting `bootshim` is `0xf8000` bytes and
+must be prepended to U-Boot built with `CONFIG_TEXT_BASE=0x40100000`.
+
+A GNU ARM toolchain fallback is also provided:
+
+```
+make AARCH32_BASE=0x40008000 AARCH64_BASE=0x40100000
+```
 
 ## Usage
 A raw kernel image (or any AArch64 program that can run on bare metal for that matter) is appended to the resulting `bootshim` file, which contains the shim and padding to offset the kernel image from it. The image obtained from this can then be packed into an Android boot image as a kernel image then flashed normally. Once loaded by the stock bootloader, the boot shim will land in memory where the kernel is supposed to be, and the kernel image will land in another address which the boot shim will pass onto the secure monitor for the CPU to start execution at once switched to AArch64.

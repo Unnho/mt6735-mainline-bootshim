@@ -2,6 +2,32 @@
 
 import os
 
+DEFAULT_AARCH32_BASE = 0x40004000
+DEFAULT_AARCH64_BASE = 0x40008000
+
+
+def base_from_arguments(name, default):
+	"""Read a base address from SCons ARGUMENTS, then the environment."""
+	value = ARGUMENTS.get(name)
+	if value is None:
+		value = os.environ.get("BOOTSHIM_" + name.upper())
+	if value is None:
+		value = default
+	try:
+		return int(value, 0)
+	except (TypeError, ValueError):
+		raise Exception("%s must be an integer address, got %r" %
+				(name, value))
+
+
+aarch32_base = base_from_arguments("aarch32_base", DEFAULT_AARCH32_BASE)
+aarch64_base = base_from_arguments("aarch64_base", DEFAULT_AARCH64_BASE)
+
+if aarch32_base % 4:
+	raise Exception("aarch32_base must be 4-byte aligned")
+if aarch64_base <= aarch32_base:
+	raise Exception("aarch64_base must be above aarch32_base")
+
 env = Environment(
 	tools = ["clang", "link"],
 	LINKFLAGS=[
@@ -11,9 +37,8 @@ env = Environment(
 		"-DAARCH64_BASE=$aarch64_base",
 		"-Wl,--oformat=binary"
 	],
-	# TODO: Add command-line arguments to allow for customizing these values:
-	aarch32_base = 0x40004000,
-	aarch64_base = 0x40008000,
+	aarch32_base = aarch32_base,
+	aarch64_base = aarch64_base,
 )
 
 def append_padding(target, source, env):
@@ -34,7 +59,7 @@ def append_padding(target, source, env):
 padding = env.Builder(action = append_padding)
 env.Append(BUILDERS = {"Padding": padding})
 
-env.Program(
+shim = env.Program(
 	source = "main.S",
 	target = "bootshim.bin"
 )
@@ -55,7 +80,11 @@ env.Program(
 # aarch64_base	Appended program will land here and get executed by the CPU once
 #				switched to aarch64.
 #
+# Bases may be overridden with SCons variables or environment variables:
+#   scons aarch32_base=0x40008000 aarch64_base=0x40100000
+#   BOOTSHIM_AARCH32_BASE=0x40008000 BOOTSHIM_AARCH64_BASE=0x40100000 scons
+# Defaults match the original grandpplte layout.
 env.Padding(
-	source = "bootshim.bin",
+	source = shim,
 	target = "bootshim"
 )

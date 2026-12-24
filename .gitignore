@@ -2,3 +2,5 @@ bootshim
 bootshim.bin
 
 .sconsign.dblite
+main.o
+bootshim.elf

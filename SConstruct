@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 
 import os
+import shutil
 
 DEFAULT_AARCH32_BASE = 0x40004000
 DEFAULT_AARCH64_BASE = 0x40008000
@@ -13,6 +14,8 @@ def base_from_arguments(name, default):
 		value = os.environ.get("BOOTSHIM_" + name.upper())
 	if value is None:
 		value = default
+	if isinstance(value, int):
+		return value
 	try:
 		return int(value, 0)
 	except (TypeError, ValueError):
@@ -28,22 +31,51 @@ if aarch32_base % 4:
 if aarch64_base <= aarch32_base:
 	raise Exception("aarch64_base must be above aarch32_base")
 
-env = Environment(
-	tools = ["clang", "link"],
-	LINKFLAGS=[
-		"--target=arm-none-eabi",
-		"-mcpu=cortex-a53",
-		"-nostdlib",
-		"-DAARCH64_BASE=$aarch64_base",
-		"-Wl,--oformat=binary"
-	],
-	aarch32_base = aarch32_base,
-	aarch64_base = aarch64_base,
-)
+if shutil.which("clang"):
+	# Preferred toolchain (matches the original build).
+	env = Environment(
+		tools = ["clang", "link"],
+		LINKFLAGS=[
+			"--target=arm-none-eabi",
+			"-mcpu=cortex-a53",
+			"-nostdlib",
+			"-DAARCH64_BASE=0x%x" % aarch64_base,
+			"-Wl,--oformat=binary"
+		],
+	)
+	shim = env.Program(
+		source = "main.S",
+		target = "bootshim.bin"
+	)
+else:
+	# GNU ARM fallback when clang is not installed.
+	cross_compile = os.environ.get("CROSS_COMPILE", "arm-linux-gnueabihf-")
+	cc = cross_compile + "gcc"
+	ld = cross_compile + "ld"
+	objcopy = cross_compile + "objcopy"
+	env = Environment(tools = [])
+	main_o = env.Command(
+		"main.o",
+		"main.S",
+		"%s -marm -mcpu=cortex-a53 -nostdlib -ffreestanding "
+		"-fno-pic -fno-pie -DAARCH64_BASE=0x%x -c -o $TARGET $SOURCE" %
+		(cc, aarch64_base),
+	)
+	shim_elf = env.Command(
+		"bootshim.elf",
+		main_o,
+		"%s -nostdlib -Ttext=0x%x --build-id=none -o $TARGET $SOURCE" %
+		(ld, aarch32_base),
+	)
+	shim = env.Command(
+		"bootshim.bin",
+		shim_elf,
+		"%s -O binary $SOURCE $TARGET" % objcopy,
+	)
 
 def append_padding(target, source, env):
 	size = os.path.getsize(source[0].name)
-	padding = env["aarch64_base"] - env["aarch32_base"] - size
+	padding = aarch64_base - aarch32_base - size
 	if padding < 0:
 		raise Exception("distance between aarch32 and aarch64 bases too small")
 
@@ -58,11 +90,6 @@ def append_padding(target, source, env):
 
 padding = env.Builder(action = append_padding)
 env.Append(BUILDERS = {"Padding": padding})
-
-shim = env.Program(
-	source = "main.S",
-	target = "bootshim.bin"
-)
 
 # Append zeroes to the end of the assembled boot shim to make its end reach the
 # aarch64_base specified. This makes it possible to append a program to the
